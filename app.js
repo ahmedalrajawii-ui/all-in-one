@@ -2,7 +2,7 @@
 const LOCAL = ['localhost','127.0.0.1'].includes(location.hostname);
 const API = LOCAL ? '/api' : window.CLOUD_API;
 const $ = s => document.querySelector(s);
-const app = $('#app'), layer = $('#layer');
+const app = $('#app'), layer = $('#layer'), navBar = $('#bar');
 const uid = () => crypto.randomUUID();
 const S = {rows:new Map(), pending:new Set(), cursor:0};
 let token = null, info = {};
@@ -23,7 +23,8 @@ function h(tag, props, ...kids){
 }
 let tt; const toast = m => { const t=$('#toast'); t.textContent=m; t.className='on'; clearTimeout(tt); tt=setTimeout(()=>t.className='',2600); };
 const httpUrl = u => { try { const x=new URL(/^[a-z]+:\/\//i.test(u)?u:'https://'+u); return /^https?:$/.test(x.protocol)&&x.hostname.includes('.')?x.href:null } catch { return null } };
-const arrow = () => { const d=h('span'); d.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 12h16M14 6l6 6-6 6"/></svg>'; return d.firstChild; };
+const ICON={back:'M4 12h16M14 6l6 6-6 6',home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',gear:'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 13.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z'};
+const icon = n => { const d=h('span'); d.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="'+ICON[n]+'"/></svg>'; return d.firstChild; };
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('تم النسخ'); } catch { toast('حدّد النص وانسخه يدويًا'); } };
 
 /* ---------- storage on this device ---------- */
@@ -41,7 +42,7 @@ async function api(path, body, opt={}){
   if (!r.ok) throw new Error(j.error||'تعذّر الاتصال');
   return j;
 }
-async function signOut(){ token=null; try{localStorage.removeItem('token')}catch{} S.rows.clear(); S.pending.clear(); S.cursor=0; await kdel('state'); layer.replaceChildren(); app.classList.remove('blur'); location.hash=''; render(); }
+async function signOut(){ token=null; try{localStorage.removeItem('token')}catch{} S.rows.clear(); S.pending.clear(); S.cursor=0; await kdel('state'); draft=null; if(layer.childElementCount) closeDlg(); history.replaceState({d:0},'',location.pathname+location.search); render(false,'fade'); }
 let busy=false, again=false;
 async function sync(){
   if(!token) return; if(busy){again=true;return} busy=true;
@@ -102,26 +103,56 @@ function scroller(cls,kidsArr,{hand=true}={}){
 }
 
 /* ---------- dialogs ---------- */
-let lastFocus, onClose;
-function dlg(node,closed){ if(!layer.childElementCount) lastFocus=document.activeElement; onClose=closed; layer.replaceChildren(node); app.classList.add('blur'); app.inert=true; (node.querySelector('[autofocus],input,button')||node).focus(); }
-function closeDlg(){ layer.replaceChildren(); app.classList.remove('blur'); app.inert=false; const f=onClose; onClose=null; f&&f(); lastFocus?.isConnected&&lastFocus.focus(); if(stale) refresh(); }
+let lastFocus, onClose, watcher;
+const dim=on=>{ document.body.classList.toggle('blur',on); app.inert=on; navBar.inert=on; };
+function dlg(node,closed){
+  if(!layer.childElementCount) lastFocus=document.activeElement; onClose=closed; layer.replaceChildren(node); dim(true);
+  if(!watcher&&'CloseWatcher' in window) try{ watcher=new CloseWatcher(); watcher.onclose=()=>{watcher=null;closeDlg()}; }catch{} // زر رجوع الجوال يقفل النافذة
+  (node.querySelector('[autofocus],input,button')||node).focus();
+}
+function closeDlg(){
+  if(!layer.childElementCount) return; const w=watcher; watcher=null; w&&w.destroy();
+  const g=h('div',{class:'layer out','aria-hidden':'true'}); g.inert=true; g.append(...layer.childNodes); document.body.append(g); setTimeout(()=>g.remove(),170);
+  dim(false); const f=onClose; onClose=null; f&&f(); lastFocus?.isConnected&&lastFocus.focus({preventScroll:true}); if(stale) refresh();
+}
 layer.addEventListener('pointerdown',e=>{ if(e.target===layer) closeDlg(); });
-addEventListener('keydown',e=>{ if(e.key==='Escape'&&layer.childElementCount) closeDlg(); });
+addEventListener('keydown',e=>{ if(e.key==='Escape') closeDlg(); });
 const box=(title,...k)=>h('div',{class:'dlg',role:'dialog','aria-modal':'true','aria-label':title},h('h2',{},title),...k);
 const ask=(title,text,yes,fn)=>dlg(box(title,h('p',{style:'margin-bottom:14px'},text),h('div',{class:'row'},h('button',{class:'btn',onclick:()=>{closeDlg();fn()}},yes),h('button',{class:'btn line',autofocus:true,onclick:closeDlg},'إلغاء'))));
 
 /* ---------- screens ---------- */
-const go=p=>{location.hash='#/'+p};
-const bar=(back,...acts)=>h('div',{class:'bar'},back!=null&&h('button',{class:'link',onclick:()=>go(back)},arrow(),'رجوع'),h('div',{class:'acts'},acts));
-let openSec={}, stale=false, draft=null, urls=new Set();
+// كل صفحة لها صفحة أم وحدة، وزر الجوال وزر الموقع يرجعون لها نفسها
+const cur=()=>location.hash.replace(/^#\/?/,'');
+const up=p=>{ const [a,b,c]=p.split('/'); if(!p||p==='projects') return null; if(a==='p'&&c) return 'p/'+b; if(a==='i') return c?'i/'+b:S.rows.get(b)?.parent?'p/'+S.rows.get(b).parent:'projects'; return 'projects'; };
+const lvl=()=>history.state?.d||0;
+const setPath=(p,d,push)=>history[push?'pushState':'replaceState']({d},'','#/'+p);
+let shown={p:'',d:0};
+function go(p){ const c=cur(); if(p===c) return;
+  if(p===up(c)&&lvl()>0) return history.back();
+  const push=p==='settings'||up(p)===c; setPath(p,p==='projects'?0:push?lvl()+1:lvl(),push); render(false,'fwd'); }
+const goBack=()=>{ if(lvl()>0) history.back(); else { setPath(up(cur())||'projects',0); render(false,'back'); } };
+const goHome=()=>{ if(lvl()>0) history.go(-lvl()); else if(cur()!=='projects'){ setPath('projects',0); render(false,'back'); } };
+const leave=fn=>{ if(draft&&draft.dirty()) ask('تجاهل التغييرات؟','ما انحفظت الفكرة للحين.','تجاهل',()=>{draft=null;fn()}); else {draft=null;fn()} };
+function boot(){ const c=cur(); if(!token||!c||history.state) return; const l=[]; for(let p=c;p;p=up(p)) l.unshift(p); if(l[0]!=='projects') l.unshift('projects'); l.forEach((p,i)=>setPath(p,i,i>0)); }
+addEventListener('popstate',()=>{
+  const back=shown;
+  if(layer.childElementCount){ setPath(back.p,back.d,true); closeDlg(); return; }
+  if(draft&&draft.dirty()&&cur()!==back.p){ setPath(back.p,back.d,true); leave(goBack); return; }
+  draft=null; boot(); render(false,lvl()<back.d?'back':'fwd');
+});
+const act=(name,ic,fn,on)=>h('button',{type:'button',class:on&&'on','aria-current':on&&'page',onclick:fn},icon(ic),h('span',{},name));
+function drawBar(page){ const c=cur(); navBar.hidden=page.classList.contains('enter'); if(navBar.hidden) return navBar.replaceChildren();
+  navBar.replaceChildren(h('nav',{'aria-label':'التنقل'},up(c)&&act('رجوع','back',()=>leave(goBack)),act('الرئيسية','home',()=>leave(goHome),c==='projects'),page._acts||[],act('الإعدادات','gear',()=>leave(()=>go('settings')),c==='settings'))); }
+let opened=null, openSec={}, stale=false, draft=null, urls=new Set();
 const typing=()=>{ const a=document.activeElement; return a&&/INPUT|TEXTAREA/.test(a.tagName)&&(a.value||a.dataset.hold); };
 function refresh(){ if(layer.childElementCount||typing()||draft){stale=true;return} render(true); }
 addEventListener('focusout',()=>setTimeout(()=>{ if(stale&&!layer.childElementCount&&!typing()&&!draft) render(true) },300));
 
-function render(keep){
+function render(keep,anim){
   stale=false;
   const tops=keep?[...document.querySelectorAll('.sv,.refs')].map(e=>[e.scrollTop,e.scrollLeft]):[]; const y=scrollY;
-  const [a,b,c]=location.hash.replace(/^#\//,'').split('/');
+  let [a,b,c]=cur().split('/');
+  if(token&&((a==='p'&&!live(b,'project'))||(a==='i'&&!live(b,'idea')))&&S.cursor){ setPath('projects',0); a='projects'; }
   let page;
   if(!token||!a) page=enter();
   else if(a==='p'&&live(b,'project')) page=c==='new'?ideaForm(b):project(live(b,'project'));
@@ -129,11 +160,12 @@ function render(keep){
   else if(a==='settings') page=settingsPage();
   else page=projects();
   if(!page.classList.contains('edit')) draft=null;
-  app.replaceChildren(page);
+  if(anim) page.classList.add('in-'+anim);
+  app.replaceChildren(page); drawBar(page); shown={p:cur(),d:lvl()}; opened=null;
   if(keep){ document.querySelectorAll('.sv,.refs').forEach((e,i)=>{ if(tops[i]){e.scrollTop=tops[i][0];e.scrollLeft=tops[i][1]} }); scrollTo(0,y); } else scrollTo(0,0);
 }
-addEventListener('hashchange',()=>{ if(layer.childElementCount){onClose=null;closeDlg()} render(); });
 
+const enterIn=()=>{ setPath('projects',0); render(false,'fwd'); };
 function enter(){
   const first=LOCAL&&info.setup;
   const logo=h('div',{class:'logo'},h('b',{},'الكل'),h('span',{},'في واحد'));
@@ -142,7 +174,7 @@ function enter(){
   let inp,inp2;
   f.addEventListener('submit',async e=>{
     e.preventDefault();
-    if(token){ go('projects'); return; }
+    if(token){ enterIn(); return; }
     if(!inp){
       inp=h('input',{type:'password',autocomplete:first?'new-password':'current-password',placeholder:first?'اختر كلمة مرور (8 أحرف أو أكثر)':'كلمة المرور','aria-label':'كلمة المرور'});
       if(first) inp2=h('input',{type:'password',autocomplete:'new-password',placeholder:'أعد كتابتها','aria-label':'أعد كتابة كلمة المرور'});
@@ -154,7 +186,7 @@ function enter(){
     try{
       const j=await api(first?'/setup':'/login',{password:inp.value});
       token=j.token; info.setup=false; try{localStorage.setItem('token',token)}catch{}
-      await sync(); go('projects');
+      await sync(); enterIn();
     }catch(x){ err.textContent=x.name==='TypeError'?'تعذّر الاتصال. تأكد من الإنترنت وحاول مرة ثانية':x.message; btn.disabled=false; }
   });
   return h('main',{class:'page enter'},f);
@@ -163,7 +195,7 @@ function enter(){
 function projects(){
   const ps=all('project');
   return h('main',{class:'page projects'},
-    h('div',{class:'bar',style:'margin:0'},h('h1',{},'المشاريع'),h('button',{class:'link',onclick:()=>go('settings')},'الإعدادات')),
+    h('h1',{},'المشاريع'),
     scroller('plist',ps.length?ps.map(p=>h('button',{class:'pill',onclick:()=>{openSec={};go('p/'+p.id)}},p.data.name)):[h('p',{class:'empty'},'ما فيه مشاريع للحين. أضف أول مشروع من الزر تحت.')]),
     h('button',{class:'btn addp',onclick:choose},'إضافة مشروع جديد'));
 }
@@ -186,13 +218,13 @@ function quick(kind,p,ph){
 }
 const rm=r=>h('button',{class:'rm','aria-label':'حذف: '+(r.data.text||'').slice(0,40),onclick:()=>ask('حذف',r.data.text,'حذف',()=>{del(r);render(true)})},'×');
 function project(p){
-  const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'},fn()))); };
-  return h('main',{class:'page proj'},
-    bar('projects',h('button',{class:'link',onclick:()=>projectForm(p)},'تعديل'),h('button',{class:'link',onclick:()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);go('projects')})},'حذف')),
+  const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
+  return Object.assign(h('main',{class:'page proj'},
     h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief)),
     sec('u','التحديثات',()=>{ const l=all('update',p.id).reverse(); return [l.length?h('ul',{},l.map(r=>h('li',{},h('span',{class:'d'}),h('span',{class:'x'},r.data.text,h('small',{},day(r.data.at)+(r.data.by==='muse'?' · Muse':''))),rm(r)))):h('p',{class:'empty',style:'text-align:start'},'ما فيه تحديثات للحين.'),quick('update',p,'اكتب تحديثًا')]; }),
     sec('t','المطلوب عمله',()=>{ const l=all('todo',p.id).sort((a,b)=>!!a.data.done-!!b.data.done); return [l.length?h('ul',{},l.map(r=>{ const f=()=>{edit(r,{done:!r.data.done});render(true)}; return h('li',{class:r.data.done&&'done'},h('button',{class:'d',role:'checkbox','aria-checked':String(!!r.data.done),'aria-label':'تم: '+r.data.text,onclick:f}),h('button',{class:'x',tabindex:'-1',onclick:f},r.data.text),rm(r)); })):h('p',{class:'empty',style:'text-align:start'},'ما فيه شي مطلوب للحين.'),quick('todo',p,'اكتب مهمة'),museBtn('إضافة عن طريق Muse','أضف مهمة إلى قائمة المطلوب عمله في مشروع «'+p.data.name+'» في لوحة «الكل في واحد»: ','btn muse')]; }),
-    sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; }));
+    sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; })),
+    {_acts:[act('تعديل','edit',()=>projectForm(p)),act('حذف','trash',()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);goBack()}))]});
 }
 
 /* ---------- references ---------- */
@@ -240,12 +272,12 @@ function addRef(done){
 
 function idea(r){
   const rs=all('ref',r.id);
-  return h('main',{class:'page'},
-    bar('p/'+r.parent,h('button',{class:'link',onclick:()=>go('i/'+r.id+'/edit')},'تعديل'),h('button',{class:'link',onclick:()=>ask('حذف الفكرة','تنحذف «'+r.data.title+'» مع مراجعها من كل أجهزتك.','حذف',()=>{const p=r.parent;del(r);go('p/'+p)})},'حذف')),
+  return Object.assign(h('main',{class:'page'},
     h('h1',{class:'ititle'},r.data.title),
     scroller('det',[h('div',{},r.data.details||'ما فيه تفاصيل.')],{hand:false}),
     h('h2',{class:'rh'},'المراجع'),
-    rs.length?dragScroll(h('div',{class:'refs',tabindex:'0','aria-label':'المراجع'},rs.map(x=>refCard(x))),'x'):h('p',{class:'empty',style:'text-align:start'},'ما فيه مراجع. أضفها من «تعديل».'));
+    rs.length?dragScroll(h('div',{class:'refs',tabindex:'0','aria-label':'المراجع'},rs.map(x=>refCard(x))),'x'):h('p',{class:'empty',style:'text-align:start'},'ما فيه مراجع. أضفها من «تعديل».')),
+    {_acts:[act('تعديل','edit',()=>go('i/'+r.id+'/edit')),act('حذف','trash',()=>ask('حذف الفكرة','تنحذف «'+r.data.title+'» مع مراجعها من كل أجهزتك.','حذف',()=>{del(r);goBack()}))]});
 }
 function ideaForm(pid,r){
   if(!draft||draft.id!==(r?.id||'new'+pid)) draft={id:r?.id||'new'+pid,title:r?.data.title||'',details:r?.data.details||'',add:[],rm:new Set()};
@@ -253,14 +285,20 @@ function ideaForm(pid,r){
   const strip=h('div',{class:'refs'});
   const draw=()=>{ const ex=r?all('ref',r.id).filter(x=>!D.rm.has(x.id)):[]; strip.replaceChildren(...ex.map(x=>refCard(x,()=>{D.rm.add(x.id);draw()})),...D.add.map(x=>refCard(x,()=>{D.add=D.add.filter(y=>y!==x);draw()}))); strip.hidden=!strip.childElementCount; };
   draw(); dragScroll(strip,'x');
-  const back=r?'i/'+r.id:'p/'+pid; const dirty=()=>D.add.length||D.rm.size||D.title!==(r?.data.title||'')||D.details!==(r?.data.details||'');
+  D.dirty=()=>!!(D.add.length||D.rm.size||D.title!==(r?.data.title||'')||D.details!==(r?.data.details||''));
   return h('main',{class:'page edit'},
-    h('div',{class:'bar'},h('button',{class:'link',onclick:()=>dirty()?ask('تجاهل التغييرات؟','ما انحفظت الفكرة للحين.','تجاهل',()=>{draft=null;go(back)}):(draft=null,go(back))},arrow(),'رجوع')),
     t,d,strip,
     h('div',{class:'foot'},h('button',{class:'btn',onclick:()=>addRef(x=>{D.add.push(x);draw()})},'إضافة مرجع'),
       h('button',{class:'btn',onclick:()=>{ if(!D.title.trim()){toast('اكتب عنوان الفكرة');return t.focus()} const v={title:D.title.trim(),details:D.details.trim()}; const x=r?edit(r,v):put('idea',{...v,at:Date.now(),by:'me'},{parent:pid});
-        for(const id of D.rm) del(S.rows.get(id)); for(const a of D.add) put('ref',a.data,{id:a.id,parent:x.id}); draft=null; openSec.k='i'; go('i/'+x.id); }},'حفظ')));
+        for(const id of D.rm) del(S.rows.get(id)); for(const a of D.add) put('ref',a.data,{id:a.id,parent:x.id}); draft=null; openSec.k='i'; if(r) goBack(); else { setPath('i/'+x.id,lvl()); render(false,'fwd'); } }},'حفظ')));
 }
+
+/* ---------- night mode ---------- */
+const theme=()=>{ try{return localStorage.getItem('theme')||'auto'}catch{return 'auto'} };
+const sysDark=matchMedia('(prefers-color-scheme:dark)');
+function applyTheme(){ const t=theme(), d=t==='dark'||(t==='auto'&&sysDark.matches); document.documentElement.dataset.theme=d?'dark':'light'; $('meta[name=theme-color]').content=d?'#121212':'#f2f2f2'; }
+const setTheme=k=>{ try{localStorage.setItem('theme',k)}catch{} applyTheme(); };
+sysDark.addEventListener('change',applyTheme); applyTheme();
 
 /* ---------- settings ---------- */
 const useFonts=async f=>{ for(const x of f||[]){ try{ const ff=new FontFace('TSU',x.buf,{weight:x.w}); await ff.load(); document.fonts.add(ff);}catch(e){ console.warn('font',e.message) } } };
@@ -271,12 +309,14 @@ async function syncedFonts(){ // الخط يوصل من اللابتوب مع ا
   const list=l.map(r=>({w:r.data.w,buf:Uint8Array.from(atob(r.data.b64),c=>c.charCodeAt(0)).buffer})); await kset('fonts',{sig,list}); await useFonts(list); }
 function settingsPage(){
   const out=h('div',{class:'stack'}), old=h('input',{type:'password',autocomplete:'current-password',id:'po'}), nw=h('input',{type:'password',autocomplete:'new-password',id:'pn2'}), pm=h('p',{class:'err',role:'status'});
-  return h('main',{class:'page'},bar('projects',h('button',{class:'link',onclick:()=>S.pending.size?ask('تسجيل الخروج','فيه تغييرات ما تزامنت للحين وبتضيع من هذا الجهاز.','خروج',signOut):signOut()},'خروج')),h('h1',{style:'margin-bottom:20px'},'الإعدادات'),
+  return h('main',{class:'page'},h('h1',{style:'margin-bottom:20px'},'الإعدادات'),
+    h('section',{class:'set'},h('h2',{},'المظهر'),h('div',{class:'seg',role:'group','aria-label':'المظهر'},[['light','نهاري'],['dark','ليلي'],['auto','تلقائي']].map(([k,t])=>h('button',{type:'button','aria-pressed':String(theme()===k),onclick:()=>{setTheme(k);render(true)}},t))),h('p',{style:'margin:10px 0 0'},'«تلقائي» يتبع إعداد جهازك.')),
     h('section',{class:'set'},h('h2',{},'المزامنة'),h('p',{},info.cloud===undefined&&info.online===undefined?'جاري التحقق…':!LOCAL?(info.online?'اللابتوب متصل الحين، وكل الملفات الأصلية متاحة.':'اللابتوب غير متصل. تقدر تتصفح وتعدّل، وتتحدّث بياناته إذا اشتغل.'):info.cloud==='on'?'النسخة السحابية شغّالة. آخر مزامنة: '+new Date(info.last).toLocaleTimeString('ar-SA-u-nu-latn',{hour:'numeric',minute:'2-digit'}):info.cloud==='error'?'النسخة السحابية ما ترد الحين. تعديلاتك محفوظة على اللابتوب وتتزامن أول ما يرجع الاتصال.':'النسخة السحابية غير مفعّلة. بياناتك على اللابتوب فقط.')),
     h('section',{class:'set'},h('h2',{},'ربط Muse باللوحة'),h('p',{},'عشان Muse يعبّي التحديثات والمهام والمشاريع بنفسه. المفتاح الجديد يلغي القديم.'),
       h('button',{class:'btn',onclick:async()=>{ try{ const j=await api('/muse-key'); const m='Create a Custom Connector for a remote MCP server and connect to it:\n- Name: All in One\n- Transport: remote streamable HTTP\n- URL: '+j.url+'\n- Auth: API key sent as Authorization: Bearer\nThen list its tools. Every evening, ask me what I did on each project and save it with add_updates.';
         out.replaceChildren(h('p',{},'1. انسخ هذي الرسالة وأرسلها لـ Muse:'),h('code',{},m),h('div',{},h('button',{class:'btn line',onclick:()=>copy(m)},'نسخ الرسالة')),h('p',{},'2. إذا فتح Muse خانة المفتاح الآمنة، الصق فيها هذا المفتاح. لا ترسله داخل المحادثة، وما راح يظهر لك مرة ثانية:'),h('code',{},j.key),h('div',{},h('button',{class:'btn line',onclick:()=>copy(j.key)},'نسخ المفتاح'))); }catch(e){toast(e.message)} }},'إنشاء مفتاح ربط'),h('div',{style:'height:14px'}),out),
-    LOCAL&&h('section',{class:'set'},h('h2',{},'تغيير كلمة المرور'),h('form',{class:'stack',onsubmit:async e=>{ e.preventDefault(); if(nw.value.length<8){pm.textContent='كلمة المرور الجديدة أقصر من 8 أحرف';return} try{ const j=await api('/password',{old:old.value,password:nw.value}); token=j.token; try{localStorage.setItem('token',token)}catch{} old.value=nw.value=''; pm.textContent=''; toast('تغيّرت كلمة المرور، وطلعت كل الأجهزة الثانية'); }catch(x){pm.textContent=x.message} }},h('div',{},h('label',{for:'po'},'الحالية'),old),h('div',{},h('label',{for:'pn2'},'الجديدة'),nw),h('div',{},h('button',{class:'btn'},'تغيير')),pm)));
+    LOCAL&&h('section',{class:'set'},h('h2',{},'تغيير كلمة المرور'),h('form',{class:'stack',onsubmit:async e=>{ e.preventDefault(); if(nw.value.length<8){pm.textContent='كلمة المرور الجديدة أقصر من 8 أحرف';return} try{ const j=await api('/password',{old:old.value,password:nw.value}); token=j.token; try{localStorage.setItem('token',token)}catch{} old.value=nw.value=''; pm.textContent=''; toast('تغيّرت كلمة المرور، وطلعت كل الأجهزة الثانية'); }catch(x){pm.textContent=x.message} }},h('div',{},h('label',{for:'po'},'الحالية'),old),h('div',{},h('label',{for:'pn2'},'الجديدة'),nw),h('div',{},h('button',{class:'btn'},'تغيير')),pm)),
+    h('section',{class:'set'},h('button',{class:'btn line',onclick:()=>S.pending.size?ask('تسجيل الخروج','فيه تغييرات ما تزامنت للحين وبتضيع من هذا الجهاز.','خروج',signOut):signOut()},'تسجيل الخروج')));
 }
 
 /* ---------- start ---------- */
@@ -284,7 +324,7 @@ function settingsPage(){
   loadFonts().then(syncedFonts);
   if(token){ const s=await kget('state'); if(s){ for(const r of s.rows) S.rows.set(r.id,r); s.pending.forEach(i=>S.pending.add(i)); S.cursor=s.cursor; } }
   if(LOCAL) try{ info=await (await fetch(API+'/hello')).json(); }catch{}
-  render(); await sync();
+  boot(); render(false,'fade'); await sync();
   setInterval(()=>document.visibilityState==='visible'&&sync(),LOCAL?5000:20000);
   document.addEventListener('visibilitychange',()=>{ document.visibilityState==='visible'?sync():persistNow(); });
   addEventListener('online',sync);
