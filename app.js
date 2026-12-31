@@ -54,7 +54,7 @@ async function sync(){
       for(const r of j.rows){ const m=S.rows.get(r.id); if(!m||r.updated_at>m.updated_at){ S.rows.set(r.id,r); S.pending.delete(r.id); changed=true; } }
       S.cursor=j.cursor; if(j.info){ if(location.hash==='#/settings'&&(info.cloud!==j.info.cloud||info.online!==j.info.online)) changed=true; info={...info,...j.info}; } more=j.more||S.pending.size>0;
     }
-    persist(); if(changed) refresh();
+    persist(); syncedFonts(); if(changed) refresh();
   }catch(e){ if(e.name!=='TypeError') console.warn(e); }
   busy=false; if(again){again=false;sync()}
 }
@@ -263,23 +263,25 @@ function ideaForm(pid,r){
 }
 
 /* ---------- settings ---------- */
-async function loadFonts(){ const f=await kget('fonts'); if(!f) return; for(const x of f){ try{ const ff=new FontFace('TSU',x.buf,{weight:x.w}); await ff.load(); document.fonts.add(ff);}catch{} } }
-const weightOf=n=>/black/i.test(n)?'900':/bold/i.test(n)?'700':/medium/i.test(n)?'500':/light/i.test(n)?'300':'400';
+const useFonts=async f=>{ for(const x of f||[]){ try{ const ff=new FontFace('TSU',x.buf,{weight:x.w}); await ff.load(); document.fonts.add(ff);}catch(e){ console.warn('font',e.message) } } };
+let fontSig='';
+async function loadFonts(){ const f=await kget('fonts'); if(f){ fontSig=f.sig||''; await useFonts(f.list); } }
+async function syncedFonts(){ // الخط يوصل من اللابتوب مع المزامنة وينحفظ في هذا الجهاز
+  const l=[...S.rows.values()].filter(r=>r.id.startsWith('font-')&&!r.deleted&&r.data.b64), sig=l.map(r=>r.data.h).sort().join(); if(!l.length||sig===fontSig) return; fontSig=sig;
+  const list=l.map(r=>({w:r.data.w,buf:Uint8Array.from(atob(r.data.b64),c=>c.charCodeAt(0)).buffer})); await kset('fonts',{sig,list}); await useFonts(list); }
 function settingsPage(){
   const out=h('div',{class:'stack'}), old=h('input',{type:'password',autocomplete:'current-password',id:'po'}), nw=h('input',{type:'password',autocomplete:'new-password',id:'pn2'}), pm=h('p',{class:'err',role:'status'});
-  const ff=h('input',{type:'file',multiple:true,accept:'.otf,.ttf,.woff,.woff2',hidden:true,onchange:async()=>{ const l=[]; for(const f of ff.files) if(!/serif/i.test(f.name)) l.push({w:weightOf(f.name),buf:await f.arrayBuffer()}); if(!l.length)return toast('اختر ملفات ثمانية سانس'); await kset('fonts',l); await loadFonts(); toast('تم تركيب الخط على هذا الجهاز'); }});
   return h('main',{class:'page'},bar('projects',h('button',{class:'link',onclick:()=>S.pending.size?ask('تسجيل الخروج','فيه تغييرات ما تزامنت للحين وبتضيع من هذا الجهاز.','خروج',signOut):signOut()},'خروج')),h('h1',{style:'margin-bottom:20px'},'الإعدادات'),
     h('section',{class:'set'},h('h2',{},'المزامنة'),h('p',{},info.cloud===undefined&&info.online===undefined?'جاري التحقق…':!LOCAL?(info.online?'اللابتوب متصل الحين، وكل الملفات الأصلية متاحة.':'اللابتوب غير متصل. تقدر تتصفح وتعدّل، وتتحدّث بياناته إذا اشتغل.'):info.cloud==='on'?'النسخة السحابية شغّالة. آخر مزامنة: '+new Date(info.last).toLocaleTimeString('ar-SA-u-nu-latn',{hour:'numeric',minute:'2-digit'}):info.cloud==='error'?'النسخة السحابية ما ترد الحين. تعديلاتك محفوظة على اللابتوب وتتزامن أول ما يرجع الاتصال.':'النسخة السحابية غير مفعّلة. بياناتك على اللابتوب فقط.')),
     h('section',{class:'set'},h('h2',{},'ربط Muse باللوحة'),h('p',{},'عشان Muse يعبّي التحديثات والمهام والمشاريع بنفسه. المفتاح الجديد يلغي القديم.'),
       h('button',{class:'btn',onclick:async()=>{ try{ const j=await api('/muse-key'); const m='Create a Custom Connector for a remote MCP server and connect to it:\n- Name: All in One\n- Transport: remote streamable HTTP\n- URL: '+j.url+'\n- Auth: API key sent as Authorization: Bearer\nThen list its tools. Every evening, ask me what I did on each project and save it with add_updates.';
         out.replaceChildren(h('p',{},'1. انسخ هذي الرسالة وأرسلها لـ Muse:'),h('code',{},m),h('div',{},h('button',{class:'btn line',onclick:()=>copy(m)},'نسخ الرسالة')),h('p',{},'2. إذا فتح Muse خانة المفتاح الآمنة، الصق فيها هذا المفتاح. لا ترسله داخل المحادثة، وما راح يظهر لك مرة ثانية:'),h('code',{},j.key),h('div',{},h('button',{class:'btn line',onclick:()=>copy(j.key)},'نسخ المفتاح'))); }catch(e){toast(e.message)} }},'إنشاء مفتاح ربط'),h('div',{style:'height:14px'}),out),
-    h('section',{class:'set'},h('h2',{},'خط ثمانية سانس'),h('p',{},'يشتغل تلقائيًا إذا كان الخط مثبّت على الجهاز. على الجوال، اختر ملفات الخط مرة وحدة وتنحفظ في هذا الجهاز فقط.'),h('button',{class:'btn',onclick:()=>ff.click()},'اختيار ملفات الخط'),ff),
     LOCAL&&h('section',{class:'set'},h('h2',{},'تغيير كلمة المرور'),h('form',{class:'stack',onsubmit:async e=>{ e.preventDefault(); if(nw.value.length<8){pm.textContent='كلمة المرور الجديدة أقصر من 8 أحرف';return} try{ const j=await api('/password',{old:old.value,password:nw.value}); token=j.token; try{localStorage.setItem('token',token)}catch{} old.value=nw.value=''; pm.textContent=''; toast('تغيّرت كلمة المرور، وطلعت كل الأجهزة الثانية'); }catch(x){pm.textContent=x.message} }},h('div',{},h('label',{for:'po'},'الحالية'),old),h('div',{},h('label',{for:'pn2'},'الجديدة'),nw),h('div',{},h('button',{class:'btn'},'تغيير')),pm)));
 }
 
 /* ---------- start ---------- */
 (async()=>{
-  loadFonts();
+  loadFonts().then(syncedFonts);
   if(token){ const s=await kget('state'); if(s){ for(const r of s.rows) S.rows.set(r.id,r); s.pending.forEach(i=>S.pending.add(i)); S.cursor=s.cursor; } }
   if(LOCAL) try{ info=await (await fetch(API+'/hello')).json(); }catch{}
   render(); await sync();
