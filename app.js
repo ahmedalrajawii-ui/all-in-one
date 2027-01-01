@@ -23,7 +23,7 @@ function h(tag, props, ...kids){
 }
 let tt; const toast = m => { const t=$('#toast'); t.textContent=m; t.className='on'; clearTimeout(tt); tt=setTimeout(()=>t.className='',2600); };
 const httpUrl = u => { try { const x=new URL(/^[a-z]+:\/\//i.test(u)?u:'https://'+u); return /^https?:$/.test(x.protocol)&&x.hostname.includes('.')?x.href:null } catch { return null } };
-const ICON={back:'M4 12h16M14 6l6 6-6 6',home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',archive:'M4 5h16v4H4zM5.5 9v10h13V9M10 13h4',restore:'M5 12a7 7 0 107-7H7M10 2L7 5l3 3',gear:'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 13.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z'};
+const ICON={plus:'M12 5v14M5 12h14',back:'M4 12h16M14 6l6 6-6 6',home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',archive:'M4 5h16v4H4zM5.5 9v10h13V9M10 13h4',restore:'M5 12a7 7 0 107-7H7M10 2L7 5l3 3',gear:'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 13.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z'};
 const icon = n => { const d=h('span'); d.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="'+ICON[n]+'"/></svg>'; return d.firstChild; };
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('تم النسخ'); } catch { toast('حدّد النص وانسخه يدويًا'); } };
 
@@ -242,11 +242,37 @@ function todos(p){
 function project(p){
   const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
   return Object.assign(h('main',{class:'page proj'},
-    h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief)),
+    h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief),linkRow(p)),
     sec('u','التحديثات',()=>updates(p)),
     sec('t','المطلوب عمله',()=>todos(p)),
     sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; })),
     {_acts:[act('تعديل','edit',()=>projectForm(p)),act('حذف','trash',()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);goBack()}))]});
+}
+
+/* ---------- project links ---------- */
+const LINK_NAMES={globe:'موقع',cursor:'نظام أو تطبيق',facebook:'فيسبوك',instagram:'إنستقرام',x:'إكس',tiktok:'تيك توك',youtube:'يوتيوب',snapchat:'سناب شات',linkedin:'لينكدإن',whatsapp:'واتساب',telegram:'تيليجرام',threads:'ثريدز',pinterest:'بنترست',messenger:'ماسنجر',discord:'ديسكورد',twitch:'تويتش',mail:'بريد',phone:'جوال',pin:'موقع على الخريطة',person:'حساب شخصي',home:'رئيسية'};
+const linkUrl=v=>{ v=v.trim(); if(/^mailto:[^\s@]+@[^\s@]+$|^tel:\+?[\d-]{5,}$/i.test(v)) return v; if(/^[^\s@\/:]+@[^\s@\/]+\.[^\s@\/]+$/.test(v)) return 'mailto:'+v; if(/^\+?[\d\s-]{7,}$/.test(v)) return 'tel:'+v.replace(/[\s-]/g,''); return httpUrl(v); };
+function guessIcon(u){ if(!u) return 'globe'; if(u.startsWith('mailto:')) return 'mail'; if(u.startsWith('tel:')) return 'phone'; const x=new URL(u), k=x.hostname.replace(/^(www|m|web|mobile)\./,''), is=(...d)=>d.some(q=>k===q||k.endsWith('.'+q));
+  if(is('google.com')&&x.pathname.startsWith('/maps')||is('maps.app.goo.gl')) return 'pin';
+  for(const [n,...d] of [['messenger','messenger.com','m.me'],['facebook','facebook.com','fb.com','fb.me'],['instagram','instagram.com'],['x','x.com','twitter.com'],['tiktok','tiktok.com'],['youtube','youtube.com','youtu.be'],['snapchat','snapchat.com'],['linkedin','linkedin.com','lnkd.in'],['whatsapp','whatsapp.com','wa.me'],['telegram','t.me','telegram.me'],['threads','threads.net','threads.com'],['pinterest','pinterest.com','pin.it'],['discord','discord.com','discord.gg'],['twitch','twitch.tv']]) if(is(...d)) return n;
+  return 'globe'; }
+const linkIcon=l=>{ if(l.img&&/^data:image\/png;base64,/.test(l.img)) return h('img',{src:l.img,alt:''}); const d=h('span'); d.innerHTML='<svg viewBox="0 0 48 48" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="'+(LINK_ICONS[l.i]||LINK_ICONS.globe)+'"/></svg>'; return d.firstChild; };
+const showUrl=u=>{ try{ return decodeURI(u) }catch{ return u } };
+const shortUrl=u=>showUrl(u).replace(/^(https?:\/\/(www\.)?|mailto:|tel:)/,'').replace(/\/$/,'');
+function linkRow(p){ const l=p.data.links||[];
+  return h('div',{class:'links'},l.map(x=>linkUrl(x.u)&&h('a',{class:'lk',href:linkUrl(x.u),target:'_blank',rel:'noopener noreferrer','aria-label':(x.img?'رابط':LINK_NAMES[x.i]||'رابط')+': '+shortUrl(x.u),title:shortUrl(x.u)},linkIcon(x))),
+    h('button',{type:'button',class:'lk plus','aria-label':l.length?'إضافة رابط أو تعديل الروابط':'إضافة رابط',title:'إضافة رابط',onclick:()=>linksDlg(p.id)},icon('plus'),!l.length&&h('span',{},'إضافة رابط'))); }
+function linksDlg(pid,at=-1){
+  const l=()=>S.rows.get(pid).data.links||[], save=v=>{ edit(S.rows.get(pid),{links:v}); stale=true; };
+  const ed=at>=0?l()[at]:null; let pick=ed?{i:ed.i,img:ed.img}:{i:'globe'}, auto=!ed;
+  const u=h('input',{type:'text',inputmode:'url',dir:'ltr',placeholder:'https://',id:'lu',maxlength:'2000',value:ed?showUrl(ed.u):'',oninput:()=>{ msg.textContent=''; if(auto){ pick={i:guessIcon(linkUrl(u.value))}; draw(); } }}), msg=h('p',{class:'err',role:'alert'}), grid=h('div',{class:'pick',role:'group','aria-label':'الأيقونة'});
+  const file=h('input',{type:'file',accept:'image/*',hidden:true,onchange:()=>{ const f=file.files[0]; if(!f) return; const o=URL.createObjectURL(f), im=new Image(); im.onload=()=>{ const c=h('canvas'); c.width=c.height=128; const k=Math.max(128/im.naturalWidth,128/im.naturalHeight)||1, w=(im.naturalWidth||128)*k, t=(im.naturalHeight||128)*k; c.getContext('2d').drawImage(im,(128-w)/2,(128-t)/2,w,t); pick={i:'globe',img:c.toDataURL('image/png')}; auto=false; URL.revokeObjectURL(o); draw(); }; im.onerror=()=>{ URL.revokeObjectURL(o); msg.textContent='ما قدرت أفتح هذي الصورة'; }; im.src=o; }});
+  const draw=()=>{ grid.replaceChildren(...Object.keys(LINK_NAMES).map(k=>h('button',{type:'button','aria-label':LINK_NAMES[k],title:LINK_NAMES[k],'aria-pressed':String(!pick.img&&pick.i===k),onclick:()=>{pick={i:k};auto=false;draw()}},linkIcon({i:k}))),
+    ...(pick.img?[h('button',{type:'button','aria-label':'أيقونتك','aria-pressed':'true'},linkIcon(pick))]:[]),h('button',{type:'button',class:'own','aria-label':'أيقونة من جهازك',title:'أيقونة من جهازك',onclick:()=>file.click()},icon('plus'))); };
+  draw();
+  const rows=l().length>0&&!ed&&h('ul',{class:'lkl'},l().map((x,i)=>h('li',{},h('span',{class:'lk sm'},linkIcon(x)),h('span',{class:'x',dir:'ltr'},shortUrl(x.u)),iconBtn('edit','تعديل الرابط',{data:{text:shortUrl(x.u)}},()=>linksDlg(pid,i)),iconBtn('trash','حذف الرابط',{data:{text:shortUrl(x.u)}},()=>{ save(l().filter((_,j)=>j!==i)); linksDlg(pid); toast('انحذف الرابط'); }))));
+  dlg(box(ed?'تعديل الرابط':'روابط المشروع',rows,h('form',{onsubmit:e=>{ e.preventDefault(); const v=linkUrl(u.value); if(!v){ msg.textContent='اكتب رابط صحيح'; return u.focus(); } const n={u:v,i:pick.i,...(pick.img?{img:pick.img}:{})}; const c=[...l()]; if(!ed&&c.some(x=>x.u===v)){ msg.textContent='هذا الرابط موجود'; return; } if(ed) c[at]=n; else c.push(n); save(c); closeDlg(); toast(ed?'تعدّل الرابط':'انضاف الرابط'); }},
+    h('div',{},h('label',{for:'lu'},ed?'الرابط':'رابط جديد'),u),h('div',{},h('label',{},'الأيقونة'),grid),file,msg,h('div',{class:'row'},h('button',{class:'btn'},ed?'حفظ':'إضافة'),h('button',{class:'btn line',type:'button',onclick:closeDlg},'إغلاق')))));
 }
 
 /* ---------- references ---------- */
