@@ -23,7 +23,7 @@ function h(tag, props, ...kids){
 }
 let tt; const toast = m => { const t=$('#toast'); t.textContent=m; t.className='on'; clearTimeout(tt); tt=setTimeout(()=>t.className='',2600); };
 const httpUrl = u => { try { const x=new URL(/^[a-z]+:\/\//i.test(u)?u:'https://'+u); return /^https?:$/.test(x.protocol)&&x.hostname.includes('.')?x.href:null } catch { return null } };
-const ICON={back:'M4 12h16M14 6l6 6-6 6',home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',gear:'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 13.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z'};
+const ICON={back:'M4 12h16M14 6l6 6-6 6',home:'M4 11l8-7 8 7v9h-5v-6H9v6H4z',edit:'M4 20h4L19 9l-4-4L4 16zM13 7l4 4',trash:'M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13',archive:'M4 5h16v4H4zM5.5 9v10h13V9M10 13h4',restore:'M5 12a7 7 0 107-7H7M10 2L7 5l3 3',gear:'M4 8h8M18 8h2M4 16h2M12 16h8M15 5.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5zM9 13.5a2.5 2.5 0 100 5 2.5 2.5 0 000-5z'};
 const icon = n => { const d=h('span'); d.innerHTML='<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><path d="'+ICON[n]+'"/></svg>'; return d.firstChild; };
 const copy = async t => { try { await navigator.clipboard.writeText(t); toast('تم النسخ'); } catch { toast('حدّد النص وانسخه يدويًا'); } };
 
@@ -112,7 +112,7 @@ function dlg(node,closed){
 }
 function closeDlg(){
   if(!layer.childElementCount) return; const w=watcher; watcher=null; w&&w.destroy();
-  const g=h('div',{class:'layer out','aria-hidden':'true'}); g.inert=true; g.append(...layer.childNodes); document.body.append(g); setTimeout(()=>g.remove(),170);
+  const g=h('div',{class:'layer out','aria-hidden':'true'}); g.inert=true; g.append(...layer.childNodes); document.body.append(g); setTimeout(()=>g.remove(),270);
   dim(false); const f=onClose; onClose=null; f&&f(); lastFocus?.isConnected&&lastFocus.focus({preventScroll:true}); if(stale) refresh();
 }
 layer.addEventListener('pointerdown',e=>{ if(e.target===layer) closeDlg(); });
@@ -145,7 +145,8 @@ function drawBar(page){ const c=cur(); navBar.hidden=page.classList.contains('en
   navBar.replaceChildren(h('nav',{'aria-label':'التنقل'},up(c)&&act('رجوع','back',()=>leave(goBack)),act('الرئيسية','home',()=>leave(goHome),c==='projects'),page._acts||[],act('الإعدادات','gear',()=>leave(()=>go('settings')),c==='settings'))); }
 let opened=null, openSec={}, stale=false, draft=null, urls=new Set();
 const typing=()=>{ const a=document.activeElement; return a&&/INPUT|TEXTAREA/.test(a.tagName)&&(a.value||a.dataset.hold); };
-function refresh(){ if(layer.childElementCount||typing()||draft){stale=true;return} render(true); }
+let calm=0; // ما نعيد الرسم وسط الحركة
+function refresh(){ const w=calm-Date.now(); if(w>0){ setTimeout(refresh,w+20); return; } if(layer.childElementCount||typing()||draft){stale=true;return} render(true); }
 addEventListener('focusout',()=>setTimeout(()=>{ if(stale&&!layer.childElementCount&&!typing()&&!draft) render(true) },300));
 
 function render(keep,anim){
@@ -160,7 +161,7 @@ function render(keep,anim){
   else if(a==='settings') page=settingsPage();
   else page=projects();
   if(!page.classList.contains('edit')) draft=null;
-  if(anim) page.classList.add('in-'+anim);
+  if(anim){ page.classList.add('in-'+anim); calm=Date.now()+480; }
   app.replaceChildren(page); drawBar(page); shown={p:cur(),d:lvl()}; opened=null;
   if(keep){ document.querySelectorAll('.sv,.refs').forEach((e,i)=>{ if(tops[i]){e.scrollTop=tops[i][0];e.scrollLeft=tops[i][1]} }); scrollTo(0,y); } else scrollTo(0,0);
 }
@@ -216,13 +217,34 @@ function quick(kind,p,ph){
   const i=h('input',{placeholder:ph,'aria-label':ph,maxlength:'1000'});
   return h('form',{class:'quick',onsubmit:e=>{ e.preventDefault(); const v=i.value.trim(); if(!v)return; put(kind,{text:v,at:Date.now(),by:'me'},{parent:p.id}); render(true); document.querySelector('.quick input')?.focus(); }},i,h('button',{class:'btn'},'إضافة'));
 }
-const rm=r=>h('button',{class:'rm','aria-label':'حذف: '+(r.data.text||'').slice(0,40),onclick:()=>ask('حذف',r.data.text,'حذف',()=>{del(r);render(true)})},'×');
+const iconBtn=(ic,name,r,fn)=>h('button',{type:'button',class:'rm','aria-label':name+': '+(r.data.text||'').slice(0,40),title:name,onclick:fn},icon(ic));
+const rm=r=>iconBtn('trash','حذف',r,()=>ask('حذف',r.data.text,'حذف',()=>{del(r);render(true)}));
+function foldAway(btn,hold){ const li=btn.closest('li'), H=li.offsetHeight; li.inert=true; calm=Date.now()+hold+420;
+  setTimeout(()=>{ li.style.overflow='hidden'; li.animate([{height:H+'px',opacity:1},{height:0,opacity:0,paddingBlock:0}],{duration:360,easing:'ease-in-out',fill:'forwards'}); },hold); setTimeout(refresh,hold+430); }
+function editText(r,title){ const t=h('textarea',{rows:'5',maxlength:'1000','aria-label':title,value:r.data.text});
+  dlg(box(title,h('form',{onsubmit:e=>{ e.preventDefault(); const v=t.value.trim(); if(!v) return t.focus(); closeDlg(); if(v!==S.rows.get(r.id).data.text) edit(r,{text:v}); render(true); }},t,h('div',{class:'row'},h('button',{class:'btn'},'حفظ'),h('button',{class:'btn line',type:'button',onclick:closeDlg},'إلغاء'))))); t.focus(); t.setSelectionRange(t.value.length,t.value.length); }
+const more=(k,n,hide)=>n>0&&h('button',{type:'button',class:'more','aria-expanded':String(!!openSec['all_'+k]),onclick:()=>{openSec['all_'+k]=!openSec['all_'+k];render(true)}},openSec['all_'+k]?hide:'عرض الكل ('+n+')');
+const none=t=>h('p',{class:'empty',style:'text-align:start'},t);
+function updates(p){
+  const l=all('update',p.id).reverse(), on=l.filter(r=>!r.data.arch), old=l.filter(r=>r.data.arch);
+  const row=r=>h('li',{class:r.data.arch&&'arch'},h('span',{class:'d'}),h('span',{class:'x'},r.data.text,h('small',{},day(r.data.at)+(r.data.by==='muse'?' · Muse':'')+(r.data.arch?' · مؤرشف':''))),
+    r.data.arch?[iconBtn('restore','استرجاع',r,()=>{edit(r,{arch:false});render(true)}),rm(r)]:iconBtn('archive','أرشفة',r,e=>{ edit(r,{arch:true}); openSec.all_u?render(true):foldAway(e.currentTarget,0); toast('انتقل إلى الأرشيف'); }));
+  const show=openSec.all_u?[...on,...old]:on;
+  return [show.length?h('ul',{},show.map(row)):none(old.length?'كل التحديثات مؤرشفة.':'ما فيه تحديثات للحين.'),more('u',old.length,'إخفاء المؤرشف'),quick('update',p,'اكتب تحديثًا')];
+}
+function todos(p){
+  const l=all('todo',p.id), on=l.filter(r=>!r.data.done), ok=l.filter(r=>r.data.done).reverse();
+  const row=r=>{ const d=!!r.data.done; const f=e=>{ const li=e.currentTarget.closest('li'); edit(r,{done:!d}); if(d||openSec.all_t) return render(true); li.classList.add('done'); foldAway(li.firstChild,650); toast('تمت المهمة'); };
+    return h('li',{class:d&&'done'},h('button',{class:'d',role:'checkbox','aria-checked':String(d),'aria-label':'تم: '+r.data.text,onclick:f}),h('button',{class:'x',tabindex:'-1',onclick:f},r.data.text),iconBtn('edit','تعديل',r,()=>editText(r,'تعديل المهمة')),rm(r)); };
+  const show=openSec.all_t?[...on,...ok]:on;
+  return [show.length?h('ul',{},show.map(row)):none(ok.length?'ما باقي شي، كل المهام منجزة.':'ما فيه شي مطلوب للحين.'),more('t',ok.length,'إخفاء المنجز'),quick('todo',p,'اكتب مهمة'),museBtn('إضافة عن طريق Muse','أضف مهمة إلى قائمة المطلوب عمله في مشروع «'+p.data.name+'» في لوحة «الكل في واحد»: ','btn muse')];
+}
 function project(p){
   const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
   return Object.assign(h('main',{class:'page proj'},
     h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief)),
-    sec('u','التحديثات',()=>{ const l=all('update',p.id).reverse(); return [l.length?h('ul',{},l.map(r=>h('li',{},h('span',{class:'d'}),h('span',{class:'x'},r.data.text,h('small',{},day(r.data.at)+(r.data.by==='muse'?' · Muse':''))),rm(r)))):h('p',{class:'empty',style:'text-align:start'},'ما فيه تحديثات للحين.'),quick('update',p,'اكتب تحديثًا')]; }),
-    sec('t','المطلوب عمله',()=>{ const l=all('todo',p.id).sort((a,b)=>!!a.data.done-!!b.data.done); return [l.length?h('ul',{},l.map(r=>{ const f=()=>{edit(r,{done:!r.data.done});render(true)}; return h('li',{class:r.data.done&&'done'},h('button',{class:'d',role:'checkbox','aria-checked':String(!!r.data.done),'aria-label':'تم: '+r.data.text,onclick:f}),h('button',{class:'x',tabindex:'-1',onclick:f},r.data.text),rm(r)); })):h('p',{class:'empty',style:'text-align:start'},'ما فيه شي مطلوب للحين.'),quick('todo',p,'اكتب مهمة'),museBtn('إضافة عن طريق Muse','أضف مهمة إلى قائمة المطلوب عمله في مشروع «'+p.data.name+'» في لوحة «الكل في واحد»: ','btn muse')]; }),
+    sec('u','التحديثات',()=>updates(p)),
+    sec('t','المطلوب عمله',()=>todos(p)),
     sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; })),
     {_acts:[act('تعديل','edit',()=>projectForm(p)),act('حذف','trash',()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);goBack()}))]});
 }
