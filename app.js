@@ -266,11 +266,15 @@ function todos(p){
   const show=openSec.all_t?[...on,...ok]:on;
   return [show.length?h('ul',{},show.map(row)):none(ok.length?'ما باقي شي، كل المهام منجزة.':'ما فيه شي مطلوب للحين.'),more('t',ok.length,'إخفاء المنجز'),quick('todo',p,'اكتب مهمة'),museBtn('إضافة عن طريق Muse','أضف مهمة إلى قائمة المطلوب عمله في مشروع «'+p.data.name+'» في لوحة «الكل في واحد»: ','btn muse')];
 }
+// بطاقة وحدة مفتوحة فقط: فتح الثانية يقفل السابقة
+function toggleSec(k){ const cols=()=>getComputedStyle($('.secs')).gridTemplateColumns, a=cols(); openSec.k=opened=openSec.k===k?null:k; render(true); const b=cols();
+  if(a!==b&&a.split(' ').length===b.split(' ').length&&!matchMedia('(prefers-reduced-motion:reduce)').matches) $('.secs').animate([{gridTemplateColumns:a},{gridTemplateColumns:b}],{duration:420,easing:'cubic-bezier(.25,.6,.25,1)'});
+  $('.s-'+k+'>.t').focus({preventScroll:true}); calm=Date.now()+440; }
 function project(p){
-  const W=wide(), sec=(k,t,fn)=>{ if(W) return h('section',{class:'sec open s-'+k},h('h2',{class:'t'},t),h('div',{class:'box'},h('div',{class:'in'},fn()))); const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
+  const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec s-'+k+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>toggleSec(k)},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
   return Object.assign(h('main',{class:'page proj'},
     h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief),linkRow(p)),
-    h('div',{class:'secs'},sec('u','التحديثات',()=>updates(p)),
+    h('div',{class:'secs'+(openSec.k?' o-'+openSec.k:'')},sec('u','التحديثات',()=>updates(p)),
     sec('t','المطلوب عمله',()=>todos(p)),
     sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; }))),
     {_acts:[act('تعديل','edit',()=>projectForm(p)),act('حذف','trash',()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);goBack()}))]});
