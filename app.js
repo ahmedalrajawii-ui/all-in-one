@@ -132,17 +132,36 @@ function go(p){ const c=cur(); if(p===c) return;
   const push=p==='settings'||up(p)===c; setPath(p,p==='projects'?0:push?lvl()+1:lvl(),push); render(false,'fwd'); }
 const goBack=()=>{ if(lvl()>0) history.back(); else { setPath(up(cur())||'projects',0); render(false,'back'); } };
 const goHome=()=>{ if(lvl()>0) history.go(-lvl()); else if(cur()!=='projects'){ setPath('projects',0); render(false,'back'); } };
+// من القائمة الجانبية: ننتقل لمشروع ثاني والرجوع منه يبقى لصفحة المشاريع
+let nextPath=null;
+try{ history.scrollRestoration='manual' }catch{}
+const jump=p=>{ if(cur()===p) return; openSec={}; const n=lvl()-1; if(n<0) return go(p); if(n>0){ nextPath=p; history.go(-n); } else { setPath(p,1); render(false,'fade'); } };
+const wideQ=matchMedia('(min-width:1000px)'), wide=()=>wideQ.matches;
+wideQ.addEventListener('change',()=>{ stale=false; if(draft||typing()){ drawBar(app.firstChild); stale=true; } else render(true); });
 const leave=fn=>{ if(draft&&draft.dirty()) ask('تجاهل التغييرات؟','ما انحفظت الفكرة للحين.','تجاهل',()=>{draft=null;fn()}); else {draft=null;fn()} };
 function boot(){ const c=cur(); if(!token||!c||history.state) return; const l=[]; for(let p=c;p;p=up(p)) l.unshift(p); if(l[0]!=='projects') l.unshift('projects'); l.forEach((p,i)=>setPath(p,i,i>0)); }
 addEventListener('popstate',()=>{
   const back=shown;
   if(layer.childElementCount){ setPath(back.p,back.d,true); closeDlg(); return; }
   if(draft&&draft.dirty()&&cur()!==back.p){ setPath(back.p,back.d,true); leave(goBack); return; }
-  draft=null; boot(); render(false,lvl()<back.d?'back':'fwd');
+  draft=null; if(nextPath){ setPath(nextPath,lvl()); nextPath=null; return render(false,'fade'); } boot(); render(false,lvl()<back.d?'back':'fwd');
 });
 const act=(name,ic,fn,on)=>h('button',{type:'button',class:on&&'on','aria-current':on&&'page',onclick:fn},icon(ic),h('span',{},name));
-function drawBar(page){ const c=cur(); navBar.hidden=page.classList.contains('enter'); if(navBar.hidden) return navBar.replaceChildren();
+function drawBar(page){ const c=cur(); navBar.hidden=page.classList.contains('enter'); document.body.classList.toggle('nav',!navBar.hidden); if(navBar.hidden) return navBar.replaceChildren();
+  if(wide()) return drawSide(c);
   navBar.replaceChildren(h('nav',{'aria-label':'التنقل'},up(c)&&act('رجوع','back',()=>leave(goBack)),act('الرئيسية','home',()=>leave(goHome),c==='projects'),page._acts||[],act('الإعدادات','gear',()=>leave(()=>go('settings')),c==='settings'))); }
+/* ---------- laptop layout ---------- */
+function projectOf(c){ const [a,b]=c.split('/'); return a==='p'?b:a==='i'?S.rows.get(b)?.parent:null; }
+function drawSide(c){ const on=projectOf(c), top=navBar.querySelector('.slist')?.scrollTop||0;
+  navBar.replaceChildren(h('nav',{class:'side','aria-label':'التنقل'},
+    h('div',{class:'logo'},h('b',{},'الكل'),h('span',{},'في واحد')),
+    act('الرئيسية','home',()=>leave(goHome),c==='projects'),
+    h('div',{class:'shead'},h('span',{},'المشاريع'),h('button',{type:'button',class:'rm','aria-label':'إضافة مشروع جديد',title:'إضافة مشروع جديد',onclick:()=>leave(choose)},icon('plus'))),
+    h('div',{class:'slist'},all('project').map(p=>h('button',{type:'button',class:on===p.id&&'on','aria-current':on===p.id&&'page',onclick:()=>c==='p/'+p.id?0:leave(()=>up(c)==='p/'+p.id&&lvl()>1?goBack():jump('p/'+p.id))},h('span',{},p.data.name)))),
+    act('الإعدادات','gear',()=>leave(()=>go('settings')),c==='settings')));
+  navBar.querySelector('.slist').scrollTop=top; }
+function topBar(page){ const c=cur(); if(!up(c)) return; const pid=projectOf(c), pr=pid&&S.rows.get(pid), crumbs=[['المشاريع','projects']]; if(pr&&c!=='p/'+pid) crumbs.push([pr.data.name,'p/'+pid]);
+  page.prepend(h('div',{class:'top'},h('button',{type:'button',class:'back',onclick:()=>leave(goBack)},icon('back'),h('span',{},'رجوع')),h('div',{class:'crumbs'},crumbs.map(x=>x[0]).join(' / ')),h('div',{class:'tacts'},page._acts||[]))); }
 let opened=null, openSec={}, stale=false, draft=null, urls=new Set();
 const typing=()=>{ const a=document.activeElement; return a&&/INPUT|TEXTAREA/.test(a.tagName)&&(a.value||a.dataset.hold); };
 let calm=0; // ما نعيد الرسم وسط الحركة
@@ -162,6 +181,7 @@ function render(keep,anim){
   else page=projects();
   if(!page.classList.contains('edit')) draft=null;
   if(anim){ page.classList.add('in-'+anim); calm=Date.now()+480; }
+  if(wide()&&!page.classList.contains('enter')) topBar(page);
   app.replaceChildren(page); drawBar(page); shown={p:cur(),d:lvl()}; opened=null;
   if(keep){ document.querySelectorAll('.sv,.refs').forEach((e,i)=>{ if(tops[i]){e.scrollTop=tops[i][0];e.scrollLeft=tops[i][1]} }); scrollTo(0,y); } else scrollTo(0,0);
 }
@@ -193,8 +213,15 @@ function enter(){
   return h('main',{class:'page enter'},f);
 }
 
+function card(p){ const open=all('todo',p.id).filter(r=>!r.data.done).length, last=all('update',p.id).pop(), ideas=all('idea',p.id).length, l=(p.data.links||[]).filter(x=>linkUrl(x.u));
+  const n=(k,one,two,few,many)=>k===1?one:k===2?two:k<=10?k+' '+few:k+' '+many;
+  return h('article',{class:'card'},h('button',{type:'button',class:'cname',onclick:()=>{openSec={};go('p/'+p.id)}},p.data.name),p.data.brief&&h('p',{},p.data.brief),
+    l.length>0&&h('div',{class:'links'},l.map(x=>h('a',{class:'lk sm',href:linkUrl(x.u),target:'_blank',rel:'noopener noreferrer','aria-label':(LINK_NAMES[x.i]||'رابط')+': '+shortUrl(x.u),title:shortUrl(x.u)},linkIcon(x)))),
+    h('div',{class:'meta'},h('span',{},open?n(open,'مهمة باقية','مهمتان باقيتان','مهام باقية','مهمة باقية'):'ما فيه مهام باقية'),ideas>0&&h('span',{},n(ideas,'فكرة','فكرتان','أفكار','فكرة')),last&&h('span',{},'آخر تحديث '+day(last.data.at)))); }
 function projects(){
   const ps=all('project');
+  if(wide()) return h('main',{class:'page home'},h('div',{class:'htop'},h('h1',{},'المشاريع'),h('button',{class:'btn',onclick:choose},'إضافة مشروع جديد')),
+    ps.length?h('div',{class:'cards'},ps.map(card)):h('p',{class:'empty'},'ما فيه مشاريع للحين. أضف أول مشروع من الزر فوق.'));
   return h('main',{class:'page projects'},
     h('h1',{},'المشاريع'),
     scroller('plist',ps.length?ps.map(p=>h('button',{class:'pill',onclick:()=>{openSec={};go('p/'+p.id)}},p.data.name)):[h('p',{class:'empty'},'ما فيه مشاريع للحين. أضف أول مشروع من الزر تحت.')]),
@@ -215,7 +242,7 @@ function projectForm(p){
 const day=t=>new Intl.DateTimeFormat('ar-SA-u-ca-gregory-nu-latn',{day:'numeric',month:'long',...(new Date(t).getFullYear()!==new Date().getFullYear()?{year:'numeric'}:{})}).format(t);
 function quick(kind,p,ph){
   const i=h('input',{placeholder:ph,'aria-label':ph,maxlength:'1000'});
-  return h('form',{class:'quick',onsubmit:e=>{ e.preventDefault(); const v=i.value.trim(); if(!v)return; put(kind,{text:v,at:Date.now(),by:'me'},{parent:p.id}); render(true); document.querySelector('.quick input')?.focus(); }},i,h('button',{class:'btn'},'إضافة'));
+  return h('form',{class:'quick q-'+kind,onsubmit:e=>{ e.preventDefault(); const v=i.value.trim(); if(!v)return; put(kind,{text:v,at:Date.now(),by:'me'},{parent:p.id}); render(true); document.querySelector('.q-'+kind+' input')?.focus({preventScroll:true}); }},i,h('button',{class:'btn'},'إضافة'));
 }
 const iconBtn=(ic,name,r,fn)=>h('button',{type:'button',class:'rm','aria-label':name+': '+(r.data.text||'').slice(0,40),title:name,onclick:fn},icon(ic));
 const rm=r=>iconBtn('trash','حذف',r,()=>ask('حذف',r.data.text,'حذف',()=>{del(r);render(true)}));
@@ -240,12 +267,12 @@ function todos(p){
   return [show.length?h('ul',{},show.map(row)):none(ok.length?'ما باقي شي، كل المهام منجزة.':'ما فيه شي مطلوب للحين.'),more('t',ok.length,'إخفاء المنجز'),quick('todo',p,'اكتب مهمة'),museBtn('إضافة عن طريق Muse','أضف مهمة إلى قائمة المطلوب عمله في مشروع «'+p.data.name+'» في لوحة «الكل في واحد»: ','btn muse')];
 }
 function project(p){
-  const sec=(k,t,fn)=>{ const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
+  const W=wide(), sec=(k,t,fn)=>{ if(W) return h('section',{class:'sec open s-'+k},h('h2',{class:'t'},t),h('div',{class:'box'},h('div',{class:'in'},fn()))); const o=openSec.k===k; return h('section',{class:'sec'+(o?' open':'')},h('button',{class:'t','aria-expanded':String(o),onclick:()=>{openSec.k=opened=o?null:k;render(true)}},t),h('div',{class:'box'},o&&h('div',{class:'in'+(opened===k?' grow':'')},fn()))); };
   return Object.assign(h('main',{class:'page proj'},
     h('header',{class:'head'},h('h1',{},p.data.name),p.data.brief&&h('p',{class:'brief'},p.data.brief),linkRow(p)),
-    sec('u','التحديثات',()=>updates(p)),
+    h('div',{class:'secs'},sec('u','التحديثات',()=>updates(p)),
     sec('t','المطلوب عمله',()=>todos(p)),
-    sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; })),
+    sec('i','أفكار عن المشروع',()=>{ const l=all('idea',p.id); return [scroller('ibox',[l.length?h('div',{class:'igrid'},l.map(r=>h('button',{class:'idea',onclick:()=>go('i/'+r.id)},h('span',{},r.data.title)))):h('p',{class:'empty'},'ما فيه أفكار للحين.')]),h('button',{class:'btn',onclick:()=>go('p/'+p.id+'/new')},'إضافة فكرة')]; }))),
     {_acts:[act('تعديل','edit',()=>projectForm(p)),act('حذف','trash',()=>ask('حذف المشروع','ينحذف «'+p.data.name+'» مع تحديثاته ومهامه وأفكاره من كل أجهزتك.','حذف',()=>{del(p);goBack()}))]});
 }
 
@@ -322,9 +349,9 @@ function idea(r){
   const rs=all('ref',r.id);
   return Object.assign(h('main',{class:'page'},
     h('h1',{class:'ititle'},r.data.title),
-    scroller('det',[h('div',{},r.data.details||'ما فيه تفاصيل.')],{hand:false}),
-    h('h2',{class:'rh'},'المراجع'),
-    rs.length?dragScroll(h('div',{class:'refs',tabindex:'0','aria-label':'المراجع'},rs.map(x=>refCard(x))),'x'):h('p',{class:'empty',style:'text-align:start'},'ما فيه مراجع. أضفها من «تعديل».')),
+    h('div',{class:'two'},scroller('det',[h('div',{},r.data.details||'ما فيه تفاصيل.')],{hand:false}),
+    h('section',{},h('h2',{class:'rh'},'المراجع'),
+    rs.length?dragScroll(h('div',{class:'refs',tabindex:'0','aria-label':'المراجع'},rs.map(x=>refCard(x))),'x'):h('p',{class:'empty',style:'text-align:start'},'ما فيه مراجع. أضفها من «تعديل».')))),
     {_acts:[act('تعديل','edit',()=>go('i/'+r.id+'/edit')),act('حذف','trash',()=>ask('حذف الفكرة','تنحذف «'+r.data.title+'» مع مراجعها من كل أجهزتك.','حذف',()=>{del(r);goBack()}))]});
 }
 function ideaForm(pid,r){
@@ -357,7 +384,7 @@ async function syncedFonts(){ // الخط يوصل من اللابتوب مع ا
   const list=l.map(r=>({w:r.data.w,buf:Uint8Array.from(atob(r.data.b64),c=>c.charCodeAt(0)).buffer})); await kset('fonts',{sig,list}); await useFonts(list); }
 function settingsPage(){
   const out=h('div',{class:'stack'}), old=h('input',{type:'password',autocomplete:'current-password',id:'po'}), nw=h('input',{type:'password',autocomplete:'new-password',id:'pn2'}), pm=h('p',{class:'err',role:'status'});
-  return h('main',{class:'page'},h('h1',{style:'margin-bottom:20px'},'الإعدادات'),
+  return h('main',{class:'page sets'},h('h1',{style:'margin-bottom:20px'},'الإعدادات'),
     h('section',{class:'set'},h('h2',{},'المظهر'),h('div',{class:'seg',role:'group','aria-label':'المظهر'},[['light','نهاري'],['dark','ليلي'],['auto','تلقائي']].map(([k,t])=>h('button',{type:'button','aria-pressed':String(theme()===k),onclick:()=>{setTheme(k);render(true)}},t))),h('p',{style:'margin:10px 0 0'},'«تلقائي» يتبع إعداد جهازك.')),
     h('section',{class:'set'},h('h2',{},'المزامنة'),h('p',{},info.cloud===undefined&&info.online===undefined?'جاري التحقق…':!LOCAL?(info.online?'اللابتوب متصل الحين، وكل الملفات الأصلية متاحة.':'اللابتوب غير متصل. تقدر تتصفح وتعدّل، وتتحدّث بياناته إذا اشتغل.'):info.cloud==='on'?'النسخة السحابية شغّالة. آخر مزامنة: '+new Date(info.last).toLocaleTimeString('ar-SA-u-nu-latn',{hour:'numeric',minute:'2-digit'}):info.cloud==='error'?'النسخة السحابية ما ترد الحين. تعديلاتك محفوظة على اللابتوب وتتزامن أول ما يرجع الاتصال.':'النسخة السحابية غير مفعّلة. بياناتك على اللابتوب فقط.')),
     h('section',{class:'set'},h('h2',{},'ربط Muse باللوحة'),h('p',{},'عشان Muse يعبّي التحديثات والمهام والمشاريع بنفسه. المفتاح الجديد يلغي القديم.'),
